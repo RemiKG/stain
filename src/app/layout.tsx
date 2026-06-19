@@ -16,3 +16,36 @@ export const metadata: Metadata = {
   icons: {
     icon: [{ url: "/favicon.png", type: "image/png" }],
     apple: [{ url: "/apple-touch-icon.png" }],
+  },
+  appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "Stain" },
+  openGraph: {
+    title: TITLE,
+    description: DESC,
+    type: "website",
+    images: [{ url: "/og.png", width: 1280, height: 720, alt: "Stain — on-chain forensics" }],
+  },
+  twitter: { card: "summary_large_image", title: TITLE, description: DESC, images: ["/og.png"] },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#14130F",
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+      </head>
+      <body>
+        <StainDefs />
+        {children}
+        <RegisterSW />
+      </body>
+    </html>
+  );
+}
