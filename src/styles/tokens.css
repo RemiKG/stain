@@ -1,0 +1,34 @@
+/* ============================================================
+   STAIN — design tokens (single source of truth for all art)
+   Register: dark editorial / forensic. Warm 2-color-on-cream.
+   The taint gradient and the chartreuse are RESERVED accents:
+   amber->crimson appears ONLY on dirty value; chartreuse ONLY
+   on a sanctioned sink. Everything else is paper + ink.
+   ============================================================ */
+@import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT,WONK@9..144,300..900,0..100,0..1&family=IBM+Plex+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap');
+
+:root{
+  /* --- paper (the ledger sheet) --- */
+  --paper:        #EDE7DA;   /* bone/cream ledger paper (locked)        */
+  --paper-hi:     #F4EFE4;   /* raised / lit paper                      */
+  --paper-edge:   #E1D9C8;   /* deckle edge / soft shadow on paper      */
+  --rule:         #D4CAB5;   /* ruled lines + column ghosts             */
+  --rule-soft:    #DED6C4;   /* faint secondary ruling                  */
+
+  /* --- void (the light-table dark) --- */
+  --void:         #14130F;   /* deep ink-charcoal void (locked)         */
+  --void-hi:      #1D1B15;   /* raised panel on the void                */
+  --void-line:    #2A271F;   /* hairline on the void                    */
+
+  /* --- ink (text + CLEAN money; never saturated) --- */
+  --ink:          #211E17;   /* primary ink on paper                    */
+  --ink-70:       #4A4437;   /* secondary                               */
+  --ink-50:       #6E6655;   /* muted / captions                        */
+  --ink-30:       #978E7A;   /* faint / placeholder                     */
+  --ink-clean:    #2B2820;   /* clean (untainted) value — crisp neutral */
+  --paper-on-void:#E9E2D4;   /* cream text sitting on the void          */
+
+  /* --- TAINT (reserved: dirty value only) oxidized-amber -> arterial-crimson --- */
+  --taint-amber:  #D2842B;
+  --taint-mid:    #BE521F;
+  --taint-crim:   #9C2018;
