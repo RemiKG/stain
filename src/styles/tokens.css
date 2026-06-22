@@ -32,3 +32,45 @@
   --taint-amber:  #D2842B;
   --taint-mid:    #BE521F;
   --taint-crim:   #9C2018;
+  --taint-deep:   #6F1410;   /* deepest feathered edge                  */
+  --taint-grad:   linear-gradient(105deg,#D98A2B 0%,#C2541E 38%,#9E2017 72%,#771410 100%);
+  --taint-glow:   rgba(178,58,24,.42);
+
+  /* --- HAZARD (reserved: sanctioned sink only) toxic chartreuse --- */
+  --hazard:       #C7E03A;
+  --hazard-hi:    #DCF24A;
+  --hazard-deep:  #93AC12;
+  --hazard-glow:  rgba(199,224,58,.30);
+
+  /* --- confidence + state neutrals --- */
+  --ok:           #5C7A52;   /* benign / set-aside (muted sage)         */
+  --shadow:       rgba(15,13,9,.20);
+
+  /* --- type --- */
+  --display: 'Fraunces', Georgia, serif;        /* wordmark + editorial heads */
+  --ui:      'Inter', system-ui, sans-serif;    /* UI chrome, labels, buttons */
+  --mono:    'IBM Plex Mono', ui-monospace, monospace; /* ALL live data/numerals */
+}
+
+*{ box-sizing:border-box; }
+html,body{ margin:0; padding:0; -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
+body{ font-family:var(--ui); color:var(--ink); background:var(--void); }
+
+/* soft display heading */
+.fr{ font-family:var(--display); font-variation-settings:'opsz' 144,'SOFT' 60,'WONK' 0; }
+.fr-soft{ font-family:var(--display); font-variation-settings:'opsz' 144,'SOFT' 100,'WONK' 0; }
+.mono{ font-family:var(--mono); font-feature-settings:'tnum' 1; letter-spacing:-.01em; }
+.ui{ font-family:var(--ui); }
+
+/* the reserved accents as text */
+.taint{ background:var(--taint-grad); -webkit-background-clip:text; background-clip:text; color:transparent; }
+
+/* ---- THE WORDMARK (LOCKED: Fraunces opsz58 w900 SOFT96 WONK0, dotless-ı + ink-drop tittle) ---- */
+.wordmark{ display:inline-flex; align-items:baseline; font-family:var(--display); font-weight:900;
+  font-variation-settings:'opsz' 58,'SOFT' 96,'WONK' 0; line-height:1; letter-spacing:-.02em;
+  color:var(--ink); white-space:nowrap; }
+.wordmark > span{ display:inline-block; }
+.wordmark .iw{ position:relative; }
+.wordmark .drop{ position:absolute; left:50%; transform:translateX(-50%); top:-0.03em; width:0.335em; height:0.60em; color:inherit; }
+.on-void{ color:var(--paper-on-void); }
+.on-void .wordmark{ color:var(--paper-on-void); }
