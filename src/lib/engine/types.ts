@@ -118,3 +118,136 @@ export type VerdictKind =
   | "unresolved"; // tainted but no labeled terminus within depth
 
 export interface TraceCounters {
+  txIngested: number;
+  counterparties: number;
+  addresses: number; // distinct addresses before clustering
+  entities: number; // after clustering
+  hopsToSink: number;
+  outflowTaintedPct: number;
+  usdOnThread: number;
+  ethOnThread: number;
+  timeToVerdictMs: number;
+  blockHigh: number;
+}
+
+export interface CaseFile {
+  // numbers/strings here are ALL from the deterministic engine (never the LLM)
+  kind: VerdictKind;
+  headline: string; // engine-built fallback headline
+  verdictLine: { taintedPct: number; hops: number; tag: string }; // "68% · 4 hops · OFAC SDN"
+  paragraphs: string[]; // engine-built fallback narrative
+  whereCertaintyEnds?: string;
+  clusterConfidence: number;
+  sink?: {
+    address: Address;
+    label: LabelHit;
+    ensName?: string;
+  };
+  // ASI:ONE-authored narrative (replaces fallback prose when available)
+  agent?: {
+    available: boolean;
+    model: string;
+    headline?: string;
+    paragraphs?: string[];
+    whereCertaintyEnds?: string;
+    confidenceNote?: string;
+    toolCalls: number;
+    note?: string; // honest degradation note if any
+  };
+}
+
+export interface CoordinationPlan {
+  available: boolean;
+  model: string;
+  sessionId: string;
+  steps: { n: number; agent: string; action: string }[];
+  agents: {
+    role: "Chain-Reader" | "Cluster" | "Label" | "Bridge";
+    agentId: string;
+    status: "active" | "hit" | "best-effort" | "idle";
+    confidence?: number;
+    rationale?: string;
+  }[];
+  executableData?: { agent_id: string; confidence: number; rationale: string };
+  toolCalls: number;
+  note?: string;
+}
+
+// the visual graph the ink canvas consumes (ported from the design's canvas.js)
+export interface VisualNode {
+  id: string;
+  x: number;
+  y: number;
+  r: number;
+  kind: "source" | "taint" | "clean" | "benign" | "mixer" | "sink";
+  label?: string;
+  sub?: string;
+  lanchor?: "start" | "mid" | "end";
+  ly?: number;
+  address?: string;
+}
+export interface VisualEdge {
+  from: string;
+  to: string;
+  taint?: boolean;
+  w?: number;
+  op?: number;
+  bow?: number;
+}
+export interface VisualCluster {
+  members: string[];
+  taint?: boolean;
+  label?: string;
+  sub?: string;
+}
+export interface VisualGraph {
+  nodes: VisualNode[];
+  edges: VisualEdge[];
+  clusters: VisualCluster[];
+}
+
+export interface TraceResult {
+  input: TraceInput;
+  counters: TraceCounters;
+  caseFile: CaseFile;
+  trail: TrailHop[];
+  entities: Entity[];
+  plan: CoordinationPlan;
+  visual: VisualGraph;
+  ethPriceUsd: number;
+  dataSource: string; // "Blockscout (keyless)" | "Etherscan V2"
+  ofac: { count: number; syncedAt: string; source: string };
+  generatedAt: string;
+}
+
+// progress events streamed to the client during a live trace
+export type TraceEvent =
+  | { phase: "seed"; input: TraceInput }
+  | { phase: "plan"; plan: CoordinationPlan }
+  | {
+      phase: "ingest";
+      counters: Partial<TraceCounters>;
+      statusLine: string;
+      visual?: VisualGraph;
+    }
+  | {
+      phase: "collapse";
+      counters: Partial<TraceCounters>;
+      statusLine: string;
+      entities: Entity[];
+      visual?: VisualGraph;
+    }
+  | {
+      phase: "bloom";
+      counters: TraceCounters;
+      statusLine: string;
+      visual: VisualGraph;
+      caseFile: CaseFile; // deterministic verdict — shows instantly when the bloom stops
+      trail: TrailHop[];
+      plan: CoordinationPlan;
+      dataSource: string;
+      ofac: { count: number; syncedAt: string; source: string };
+      ethPriceUsd: number;
+    }
+  | { phase: "verdict"; result: TraceResult }
+  | { phase: "error"; kind: VerdictKind | "invalid" | "fail"; message: string };
