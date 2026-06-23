@@ -298,3 +298,517 @@ export async function runTrace(
   const [seedEns, sinkEns] = await Promise.all([
     lookupEns(g.seed).catch(() => null),
     sinkPick.address ? lookupEns(sinkPick.address).catch(() => null) : Promise.resolve(null),
+  ]);
+  if (seedEns) seedNode.ens = seedEns;
+  if (sinkPick.address && sinkEns) {
+    const sn = g.nodes.get(sinkPick.address);
+    if (sn) sn.ens = sinkEns;
+  }
+
+  // ---- build the clickable trail -----------------------------------------
+  const trail = buildTrail(g, sinkPick.address, ethPrice, opts);
+  const seedOut = seedNode.totalOut > 0n ? seedNode.totalOut : seedNode.totalIn;
+  const sinkTainted = sinkPick.address ? g.nodes.get(sinkPick.address)?.taintedIn ?? 0n : 0n;
+  let outflowTaintedPct =
+    verdictKind === "sanctioned" && sinkPick.address === g.seed
+      ? 100
+      : Math.round(ratio(sinkTainted, seedOut) * 100);
+  if (!isFinite(outflowTaintedPct)) outflowTaintedPct = 0;
+  if (outflowTaintedPct === 0 && (verdictKind === "sanctioned" || verdictKind === "mixer") && trail.length) {
+    outflowTaintedPct = Math.max(...trail.map((h) => Math.round(h.taintedPct)), 1);
+  }
+
+  const hopsToSink = sinkPick.address ? Math.max(0, trail.length ? trail[trail.length - 1].index : 0) : 0;
+
+  const counters: TraceCounters = {
+    txIngested: g.txHashes.size,
+    counterparties: countCounterparties(g),
+    addresses: cluster.addressCount,
+    entities: cluster.entityCount,
+    hopsToSink,
+    outflowTaintedPct,
+    usdOnThread: ethOnThread * ethPrice,
+    ethOnThread,
+    timeToVerdictMs: Date.now() - t0,
+    blockHigh: maxBlock(g),
+  };
+
+  // ---- deterministic case file (the LLM enriches, never replaces numbers) -
+  const clusterConfidence = dirtyEntity?.confidence ?? 0;
+  const caseFile = buildCaseFile({
+    input,
+    g,
+    kind: verdictKind,
+    sink: sinkPick,
+    counters,
+    clusterConfidence,
+    entityMembers: dirtyEntity?.members.length ?? 1,
+    benignSetAside,
+    seedEns: seedEns || undefined,
+  });
+
+  // ---- visual graph (the ink canvas) -------------------------------------
+  const visual = buildVisual(g, {
+    trail,
+    sink: sinkPick.address,
+    entities: cluster.entities,
+    dirtyEntity,
+    kind: verdictKind,
+    seedLabel: seedLabelText(input, seedNode.labels, seedEns),
+    benignSetAside,
+  });
+
+  const ofacMeta = { count: ofac.count, syncedAt: ofac.syncedAt, source: ofac.source };
+  const secs = (counters.timeToVerdictMs / 1000).toFixed(1);
+  const statusLine =
+    verdictKind === "clean"
+      ? `trace complete · no tainted inflow · ${secs}s`
+      : `trace complete · ${secs}s`;
+
+  // The bloom + the deterministic verdict appear the instant the stain stops —
+  // the money shot never waits on the LLM.
+  await emit({
+    phase: "bloom",
+    counters,
+    statusLine,
+    visual,
+    caseFile,
+    trail,
+    plan,
+    dataSource: dataSourceName,
+    ofac: ofacMeta,
+    ethPriceUsd: ethPrice,
+  });
+
+  // ---- ASI:ONE narration upgrades the prose in place (load-bearing) -------
+  if (hooks.narrate) {
+    try {
+      caseFile.agent = await hooks.narrate({
+        input,
+        kind: verdictKind,
+        counters,
+        trail,
+        sink: sinkPick.address
+          ? { address: sinkPick.address, label: sinkPick.label!, ensName: sinkEns || undefined }
+          : undefined,
+        clusterConfidence,
+        entityMemberCount: dirtyEntity?.members.length ?? 1,
+        benignSetAside,
+        mixerOnPath: hasMixerOnPath(g),
+        graphFacts: { seed: g.seed, seedLabels, dataSource: dataSourceName, ofacCount: ofac.count },
+      });
+    } catch {
+      caseFile.agent = {
+        available: false,
+        model: "asi1",
+        toolCalls: 0,
+        note: "Agentic narration unavailable; showing the deterministic case file.",
+      };
+    }
+  }
+
+  const result: TraceResult = {
+    input,
+    counters,
+    caseFile,
+    trail,
+    entities: cluster.entities,
+    plan,
+    visual,
+    ethPriceUsd: ethPrice,
+    dataSource: dataSourceName,
+    ofac: ofacMeta,
+    generatedAt: new Date().toISOString(),
+  };
+  await emit({ phase: "verdict", result });
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// helpers
+
+function labelAll(g: ValueGraph, ofac: Awaited<ReturnType<typeof loadOfac>>) {
+  for (const n of g.nodes.values()) {
+    if (n.labels.length === 0) n.labels = classify(n.address, ofac);
+  }
+}
+
+function pickFrontier(g: ValueGraph, from: string, opts: TraceOptions): string[] {
+  const dir = opts.direction;
+  const edges =
+    dir === "in" ? g.inEdges(from) : dir === "both" ? [...g.outEdges(from), ...g.inEdges(from)] : g.outEdges(from);
+  const targets = edges
+    .map((e) => (e.from === from ? e.to : e.from))
+    .filter((a) => a && a !== from);
+  // largest value first; skip already-terminal sinks/exchanges (we stop there)
+  return uniq(
+    edges
+      .slice()
+      .sort((a, b) => (b.value > a.value ? 1 : -1))
+      .map((e) => (e.from === from ? e.to : e.from))
+  )
+    .filter((a) => {
+      const n = g.nodes.get(a);
+      return a && a !== from && !(n && n.terminal) && !(n && n.fetched);
+    })
+    .slice(0, opts.topKPerNode);
+}
+
+function nextFrontier(g: ValueGraph, opts: TraceOptions, hop: number): string[] {
+  // gather candidates from all fetched nodes' top outflows that are unfetched
+  const cands = new Map<string, bigint>();
+  for (const n of g.nodes.values()) {
+    if (!n.fetched || n.terminal) continue;
+    const outs = opts.direction === "in" ? g.inEdges(n.address) : g.outEdges(n.address);
+    outs
+      .slice()
+      .sort((a, b) => (b.value > a.value ? 1 : -1))
+      .slice(0, opts.topKPerNode)
+      .forEach((e) => {
+        const t = e.from === n.address ? e.to : e.from;
+        const tn = g.nodes.get(t);
+        if (!tn || tn.fetched || tn.terminal) return;
+        cands.set(t, (cands.get(t) ?? 0n) + e.value);
+      });
+  }
+  return [...cands.entries()]
+    .sort((a, b) => (b[1] > a[1] ? 1 : -1))
+    .map(([a]) => a)
+    .slice(0, opts.topKPerNode * 2);
+}
+
+function pickSink(
+  g: ValueGraph,
+  seedIsMixer: boolean
+): { address: string | null; label: LabelHit | null; kind: VerdictKind } {
+  if (seedIsMixer) {
+    const l = g.nodes.get(g.seed)!.labels.find((x) => x.type === "mixer")!;
+    return { address: g.seed, label: l, kind: "mixer" };
+  }
+  // candidates with a sink/exchange label AND tainted inflow (or the seed itself)
+  type Cand = { addr: string; label: LabelHit; tainted: bigint; rank: number; hop: number };
+  const cands: Cand[] = [];
+  for (const n of g.nodes.values()) {
+    const lab = topLabel(n.labels);
+    if (!lab) continue;
+    if (lab.type !== "sanctioned" && lab.type !== "mixer" && lab.type !== "exchange") continue;
+    const tainted = n.address === g.seed ? n.totalOut : n.taintedIn;
+    if (n.address !== g.seed && tainted <= 0n) continue; // must be on the dirty path
+    cands.push({ addr: n.address, label: lab, tainted, rank: labelRank(lab), hop: n.hop });
+  }
+  if (!cands.length) {
+    // no labeled terminus reached
+    const seedNode = g.nodes.get(g.seed)!;
+    const anyTaint = [...g.nodes.values()].some((n) => n.address !== g.seed && n.taintedIn > 0n);
+    if (seedNode.totalOut === 0n && seedNode.totalIn === 0n)
+      return { address: null, label: null, kind: "clean" };
+    return { address: null, label: null, kind: anyTaint ? "unresolved" : "clean" };
+  }
+  // prefer: higher label rank, then prefer a DOWNSTREAM hit (hop>0) over the seed,
+  // then more tainted value
+  cands.sort((a, b) => {
+    if (b.rank !== a.rank) return b.rank - a.rank;
+    const ad = a.addr === g.seed ? 0 : 1;
+    const bd = b.addr === g.seed ? 0 : 1;
+    if (bd !== ad) return bd - ad; // downstream first
+    return b.tainted > a.tainted ? 1 : -1;
+  });
+  const best = cands[0];
+  const kind: VerdictKind =
+    best.label.type === "sanctioned"
+      ? "sanctioned"
+      : best.label.type === "mixer"
+      ? "mixer"
+      : "exchange";
+  return { address: best.addr, label: best.label, kind };
+}
+
+function buildTrail(
+  g: ValueGraph,
+  sink: string | null,
+  ethPrice: number,
+  opts: TraceOptions
+): TrailHop[] {
+  if (!sink) return [];
+  if (sink === g.seed) {
+    // the seed itself is the sink (e.g. a sanctioned wallet) — show its top dirty outflow as hop 1
+    const outs = g
+      .outEdges(g.seed)
+      .slice()
+      .sort((a, b) => (b.value > a.value ? 1 : -1))
+      .slice(0, 1);
+    const seedNode = g.nodes.get(g.seed)!;
+    const hops: TrailHop[] = [];
+    if (outs.length) {
+      const e = outs[0];
+      hops.push(makeHop(g, 1, e.from, e.to, e, ethPrice, false));
+    }
+    // terminal "hop" is the seed itself (its sanction)
+    hops.push(terminalSelfHop(g, hops.length + 1, ethPrice));
+    return hops;
+  }
+  const path = dirtiestPath(g, sink, opts.depth + 2) || [g.seed, sink];
+  const hops: TrailHop[] = [];
+  for (let i = 0; i < path.length - 1; i++) {
+    const from = path[i];
+    const to = path[i + 1];
+    const e = g.edge(from, to) || synthEdge(g, from, to);
+    hops.push(makeHop(g, i + 1, from, to, e, ethPrice, i === path.length - 2));
+  }
+  return hops;
+}
+
+function makeHop(
+  g: ValueGraph,
+  index: number,
+  from: string,
+  to: string,
+  e: ReturnType<ValueGraph["edge"]> | undefined,
+  ethPrice: number,
+  isTerminal: boolean
+): TrailHop {
+  const value = e?.value ?? 0n;
+  const tainted = e?.tainted ?? 0n;
+  const taintedPct = Math.round(ratio(tainted, value) * 100);
+  const rep = e?.txs?.slice().sort((a, b) => (b.value > a.value ? 1 : -1))[0];
+  const fromNode = g.nodes.get(from);
+  const toNode = g.nodes.get(to);
+  const valueEth = weiToEth(value);
+  return {
+    index,
+    from,
+    to,
+    fromLabel: nodeLabelText(g, from),
+    toLabel: nodeLabelText(g, to),
+    value: value.toString(),
+    valueEth,
+    valueUsd: valueEth * ethPrice,
+    taintedPct: isFinite(taintedPct) ? taintedPct : 0,
+    block: rep?.block ?? e?.lastBlock ?? 0,
+    timeStamp: rep?.ts ?? toNode?.lastSeen ?? 0,
+    txHash: rep?.hash ?? "",
+    isTerminal,
+    sinkLabel: isTerminal ? topLabel(toNode?.labels ?? []) : undefined,
+  };
+}
+
+function terminalSelfHop(g: ValueGraph, index: number, ethPrice: number): TrailHop {
+  const node = g.nodes.get(g.seed)!;
+  const valueEth = weiToEth(node.totalIn > 0n ? node.totalIn : node.totalOut);
+  return {
+    index,
+    from: g.seed,
+    to: g.seed,
+    fromLabel: "this wallet",
+    toLabel: nodeLabelText(g, g.seed),
+    value: (node.totalIn > 0n ? node.totalIn : node.totalOut).toString(),
+    valueEth,
+    valueUsd: valueEth * ethPrice,
+    taintedPct: 100,
+    block: node.lastSeen ? 0 : 0,
+    timeStamp: node.lastSeen,
+    txHash: "",
+    isTerminal: true,
+    sinkLabel: topLabel(node.labels),
+  };
+}
+
+function synthEdge(g: ValueGraph, from: string, to: string) {
+  return { from, to, value: 0n, tainted: 0n, txs: [], firstBlock: 0, lastBlock: 0, count: 0 };
+}
+
+function nodeLabelText(g: ValueGraph, addr: string): string | undefined {
+  const n = g.nodes.get(addr);
+  if (!n) return undefined;
+  if (n.ens) return n.ens;
+  const lab = topLabel(n.labels);
+  if (lab?.type === "sanctioned") return lab.name || "OFAC SDN";
+  if (lab?.type === "mixer") return lab.source;
+  if (lab?.type === "exchange") return lab.name;
+  if (lab?.type === "bridge") return lab.name;
+  return undefined;
+}
+
+function seedLabelText(input: TraceInput, labels: LabelHit[], ens?: string | null): string {
+  if (ens) return ens;
+  const lab = topLabel(labels);
+  if (lab?.type === "sanctioned") return lab.name || "OFAC-sanctioned wallet";
+  if (lab?.type === "mixer") return "Tornado Cash";
+  return input.kind === "tx" ? "traced transaction" : "pasted wallet";
+}
+
+function countCounterparties(g: ValueGraph): number {
+  const s = new Set<string>();
+  for (const e of g.edges.values()) {
+    if (e.from === g.seed) s.add(e.to);
+    if (e.to === g.seed) s.add(e.from);
+  }
+  // also count distinct addresses overall for a meaningful number on deep graphs
+  return Math.max(s.size, g.nodes.size - 1);
+}
+
+function countBenign(g: ValueGraph): number {
+  let n = 0;
+  for (const node of g.nodes.values())
+    if (node.labels.some((l) => l.type === "exchange")) n++;
+  return n;
+}
+
+function hasMixerOnPath(g: ValueGraph): boolean {
+  return [...g.nodes.values()].some(
+    (n) => n.labels.some((l) => l.type === "mixer") && (n.taintedIn > 0n || n.address === g.seed)
+  );
+}
+
+function maxBlock(g: ValueGraph): number {
+  let m = 0;
+  for (const e of g.edges.values()) m = Math.max(m, e.lastBlock);
+  return m;
+}
+
+function uniq<T>(arr: T[]): T[] {
+  return [...new Set(arr)];
+}
+
+// ---- deterministic case file (engine-authored fallback prose) --------------
+function buildCaseFile(args: {
+  input: TraceInput;
+  g: ValueGraph;
+  kind: VerdictKind;
+  sink: { address: string | null; label: LabelHit | null };
+  counters: TraceCounters;
+  clusterConfidence: number;
+  entityMembers: number;
+  benignSetAside: number;
+  seedEns?: string;
+}): CaseFile {
+  const { kind, counters, sink, clusterConfidence, entityMembers, benignSetAside, g } = args;
+  const tx = counters.txIngested.toLocaleString("en-US");
+  const sinkAddr = sink.address || "";
+  const sinkLab = sink.label;
+  const prov = sinkAddr ? SDN_PROVENANCE[lc(sinkAddr)] : undefined;
+  const seedLabels = g.nodes.get(g.seed)?.labels ?? [];
+  const seedSanctioned = seedLabels.some((l) => l.type === "sanctioned");
+  const seedMixer = seedLabels.some((l) => l.type === "mixer");
+  const hopStr = (n: number) => `${n} hop${n === 1 ? "" : "s"}`;
+  const pctv = counters.outflowTaintedPct;
+  // a low-% mixer touch on an otherwise-unlabeled wallet is NOT an accusation
+  const minorMixer = kind === "mixer" && sinkAddr !== g.seed && !seedSanctioned && !seedMixer && pctv < 6;
+
+  let headline = "";
+  const paragraphs: string[] = [];
+  let whereCertaintyEnds: string | undefined;
+  let tag = "—";
+
+  if (kind === "sanctioned") {
+    tag = "OFAC SDN";
+    if (sinkAddr === g.seed) {
+      headline = `This wallet is a U.S. Treasury–sanctioned ${sinkLab?.name || "address"}.`;
+    } else if (seedSanctioned) {
+      headline = `This wallet is OFAC-sanctioned — and ${pctv}% of its traced outflow reaches a second sanctioned ${sinkLab?.name || "Lazarus"} address in ${hopStr(counters.hopsToSink)}.`;
+    } else {
+      headline = `${pctv}% of the outflow reaches a U.S. Treasury–sanctioned ${sinkLab?.name || "Lazarus"} address in ${hopStr(counters.hopsToSink)}.`;
+    }
+    paragraphs.push(
+      `Stain ingested ${tx} transactions from this thread and propagated haircut taint across the directed value graph. ${
+        entityMembers >= 2
+          ? `A ${entityMembers}-address co-spend cluster collapsed to one actor (confidence ${clusterConfidence.toFixed(
+              2
+            )}); `
+          : ""
+      }${benignSetAside} benign exchange deposit${benignSetAside === 1 ? " was" : "s were"} recognised and set aside.`
+    );
+    paragraphs.push(
+      `${sinkAddr === g.seed ? "This address is" : `The trail terminates at ${truncAddr(sinkAddr)}, which is`} listed on the U.S. Treasury OFAC SDN list${
+        prov ? ` as a ${prov.program} address${prov.sdnAddedDate ? `, designated ${prov.sdnAddedDate}` : ""}` : ""
+      } — pulled live from the SDN feed, not hard-coded.`
+    );
+    whereCertaintyEnds =
+      "Heuristic, not omniscient — every inference carries a confidence. A taint path is evidence to investigate, not a conviction. You can catch us being wrong: every hop links to Etherscan.";
+  } else if (kind === "mixer") {
+    if (minorMixer) {
+      tag = "MOSTLY CLEAN";
+      headline = `Largely clean — a small share (${pctv}%) of this wallet's traced outflow once entered Tornado Cash.`;
+      paragraphs.push(
+        `Stain ingested ${tx} transactions and found no path to a sanctioned address. A minor ${pctv}% of outflow reached a Tornado Cash mixer; the remainder is ordinary on-chain activity. Stain reports the touch without calling it laundering — that's your call to investigate.`
+      );
+      whereCertaintyEnds = "A mixer touch is a lead, not a verdict — and downstream of a mixer is unverifiable by design.";
+    } else {
+      tag = "MIXER";
+      headline =
+        sinkAddr === g.seed
+          ? `This is a Tornado Cash mixer contract — value commingles here.`
+          : `${pctv}% of the traced outflow runs ${hopStr(counters.hopsToSink)} into a Tornado Cash mixer.`;
+      paragraphs.push(
+        `Stain ingested ${tx} transactions and followed haircut taint to a mixer contract${sinkLab?.note ? ` (${sinkLab.note})` : ""}.`
+      );
+      paragraphs.push(
+        `Inside a high-anonymity-set mixer the value is genuinely commingled. Downstream attribution is unverifiable, so Stain stops here rather than inventing an exit it cannot prove.`
+      );
+      whereCertaintyEnds = "Trail enters a mixer · downstream attribution unverifiable.";
+    }
+  } else if (kind === "exchange") {
+    tag = "EXCHANGE";
+    headline = `${pctv}% of the traced outflow reaches ${sinkLab?.name || "a known exchange"} in ${hopStr(counters.hopsToSink)}.`;
+    paragraphs.push(
+      `Stain ingested ${tx} transactions and traced haircut taint to a known exchange deposit address (${sinkLab?.name}). This is the off-ramp where on-chain attribution ends and the exchange's KYC records begin.`
+    );
+    whereCertaintyEnds = "Funds reach a custodial exchange — identity lives behind the exchange's records, not on-chain.";
+  } else if (kind === "clean") {
+    tag = "CLEAN";
+    headline = `This wallet is clean — no tainted inflow found.`;
+    paragraphs.push(
+      `Stain ingested ${tx} transactions from this thread and found no path from a sanctioned origin or mixer. Stain says so plainly — it does not cry wolf to look impressive.`
+    );
+    whereCertaintyEnds = "0% tainted · nothing to report.";
+  } else {
+    tag = "PROPAGATING";
+    headline = `${tx} transactions collapse to ${counters.entities.toLocaleString("en-US")} entities — the fan-out runs past the traced depth.`;
+    paragraphs.push(
+      `Stain ingested ${tx} transactions across ${counters.counterparties.toLocaleString(
+        "en-US"
+      )} counterparties and clustered ${counters.addresses.toLocaleString(
+        "en-US"
+      )} addresses into ${counters.entities.toLocaleString("en-US")} entities — the messy ball of yarn pulled into actors.`
+    );
+    paragraphs.push(
+      `The tainted thread keeps splitting beyond the traced depth; no sanctioned, mixer or exchange terminus was reached yet. Raise the trace depth in Settings to follow the peel chain to its exit — Stain won't invent one.`
+    );
+    whereCertaintyEnds = "No labeled sink reached at this depth — widen the trace to continue. Stain shows what it can prove, not what it can't.";
+  }
+
+  return {
+    kind,
+    headline,
+    verdictLine: { taintedPct: counters.outflowTaintedPct, hops: counters.hopsToSink, tag },
+    paragraphs,
+    whereCertaintyEnds,
+    clusterConfidence,
+    sink:
+      sink.address && sink.label
+        ? { address: sink.address, label: sink.label, ensName: g.nodes.get(sink.address)?.ens }
+        : undefined,
+  };
+}
+
+export function fallbackPlan(input: TraceInput): CoordinationPlan {
+  return {
+    available: false,
+    model: "asi1",
+    sessionId: `stain-${input.address.slice(2, 10)}`,
+    steps: [
+      { n: 1, agent: "Chain-Reader", action: "pull txlist + internal + tokentx" },
+      { n: 2, agent: "Cluster", action: "co-spend + deposit-reuse + change-address" },
+      { n: 3, agent: "Label", action: "OFAC / mixer / exchange" },
+      { n: 4, agent: "Bridge", action: "cross-chain · best-effort" },
+    ],
+    agents: [
+      { role: "Chain-Reader", agentId: "chain-reader", status: "active" },
+      { role: "Cluster", agentId: "cluster", status: "active" },
+      { role: "Label", agentId: "label", status: "active" },
+      { role: "Bridge", agentId: "bridge", status: "best-effort" },
+    ],
+    toolCalls: 0,
+    note: "Set ASI_ONE_API_KEY to activate live ASI:ONE coordination.",
+  };
+}
