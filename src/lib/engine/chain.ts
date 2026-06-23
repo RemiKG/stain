@@ -138,3 +138,125 @@ function normalizeInternal(rows: any[]): Transfer[] {
   return rows.map((r) => ({
     hash: r.hash || r.transactionHash,
     from: lc(r.from),
+    to: lc(r.to || ""),
+    value: toBig(r.value),
+    asset: "ETH",
+    decimals: 18,
+    blockNumber: Number(r.blockNumber),
+    timeStamp: Number(r.timeStamp),
+    kind: "internal" as const,
+    isError: r.isError === "1",
+  }));
+}
+function normalizeToken(rows: any[]): Transfer[] {
+  return rows.map((r) => ({
+    hash: r.hash,
+    from: lc(r.from),
+    to: lc(r.to || ""),
+    value: toBig(r.value),
+    asset: r.tokenSymbol || "TOKEN",
+    decimals: Number(r.tokenDecimal || 18),
+    blockNumber: Number(r.blockNumber),
+    timeStamp: Number(r.timeStamp),
+    kind: "token" as const,
+    isError: false,
+  }));
+}
+
+export interface AddressFetch {
+  address: Address;
+  normal: Transfer[];
+  internal: Transfer[];
+  token: Transfer[];
+}
+
+// Fetch a full address picture (ETH normal + internal + ERC-20).
+export async function fetchAddress(
+  address: string,
+  opts: { maxNormal?: number; maxInternal?: number; maxToken?: number } = {}
+): Promise<AddressFetch> {
+  const a = lc(address);
+  const [normal, internal, token] = await Promise.all([
+    fetchAction("txlist", a, opts.maxNormal ?? 2000),
+    fetchAction("txlistinternal", a, opts.maxInternal ?? 1000),
+    fetchAction("tokentx", a, opts.maxToken ?? 300),
+  ]);
+  return {
+    address: a,
+    normal: normalizeNormal(normal),
+    internal: normalizeInternal(internal),
+    token: normalizeToken(token),
+  };
+}
+
+// Resolve a tx hash to its principal value movement (for tx-hash seeds).
+export async function fetchTxSeed(
+  hash: string
+): Promise<{ from: Address; to: Address; value: bigint; block: number } | null> {
+  try {
+    const tx = await rpc().getTransaction({ hash: hash as `0x${string}` });
+    return {
+      from: lc(tx.from),
+      to: lc(tx.to || ""),
+      value: tx.value,
+      block: Number(tx.blockNumber ?? 0),
+    };
+  } catch {
+    // fallback to Blockscout proxy
+    try {
+      const d = await getJson(
+        apiUrl({ module: "proxy", action: "eth_getTransactionByHash", txhash: hash })
+      );
+      const r = d?.result;
+      if (!r) return null;
+      return {
+        from: lc(r.from),
+        to: lc(r.to || ""),
+        value: toBig(r.value),
+        block: parseInt(r.blockNumber, 16) || 0,
+      };
+    } catch {
+      return null;
+    }
+  }
+}
+
+// ENS forward + reverse resolution (public RPC).
+export async function resolveEns(name: string): Promise<Address | null> {
+  try {
+    const addr = await rpc().getEnsAddress({ name: normalize(name) });
+    return addr ? lc(addr) : null;
+  } catch {
+    return null;
+  }
+}
+export async function lookupEns(address: string): Promise<string | null> {
+  try {
+    const name = await rpc().getEnsName({ address: address as `0x${string}` });
+    return name || null;
+  } catch {
+    return null;
+  }
+}
+
+// ETH price (USD) — keyless. Blockscout stats first, then a sane fallback.
+export async function getEthPrice(): Promise<number> {
+  try {
+    const d = await getJson(apiUrl({ module: "stats", action: "ethprice" }), 8000);
+    const p = Number(d?.result?.ethusd);
+    if (isFinite(p) && p > 0) return p;
+  } catch {
+    /* ignore */
+  }
+  try {
+    const d = await getJson(
+      "https://api.coinbase.com/v2/prices/ETH-USD/spot",
+      6000
+    );
+    const p = Number(d?.data?.amount);
+    if (isFinite(p) && p > 0) return p;
+  } catch {
+    /* ignore */
+  }
+  return 2600; // last-resort static fallback (clearly a fallback, used only if both fail)
+}
