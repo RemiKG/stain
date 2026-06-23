@@ -88,3 +88,68 @@ async function postOnce(model: string, args: AsiChatArgs): Promise<{ status: num
         temperature: args.temperature ?? 0.4,
       }),
     });
+    let body: any = null;
+    try {
+      body = await res.json();
+    } catch {
+      body = { error: `non-json response (${res.status})` };
+    }
+    return { status: res.status, body };
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+export async function asiChat(args: AsiChatArgs): Promise<AsiChatResult> {
+  if (!hasAsi()) throw new Error("ASI_ONE_API_KEY not set");
+  const chain = fallbackChain(args.model || ASI_MODEL);
+  let lastErr = "ASI:ONE call failed";
+  for (const model of chain) {
+    let attempt = 0;
+    while (attempt < 2) {
+      attempt++;
+      const { status, body } = await postOnce(model, args);
+      if (status >= 200 && status < 300 && body?.choices?.[0]) {
+        const choice = body.choices[0];
+        return {
+          message: choice.message,
+          model: body.model || model,
+          finishReason: choice.finish_reason || "stop",
+          usage: body.usage,
+          executableData: body.executable_data || choice.message?.executable_data,
+          raw: body,
+        };
+      }
+      if (isUnsupportedModel(status, body)) break; // try next model in chain
+      if (isRateLimited(status, body)) break; // tier-gated → next model
+      lastErr = JSON.stringify(body?.error || body?.message || body).slice(0, 200);
+      if (status >= 500 && attempt < 2) {
+        await new Promise((r) => setTimeout(r, 500));
+        continue; // transient server error → one retry
+      }
+      break;
+    }
+  }
+  throw new Error(lastErr);
+}
+
+// pull the first JSON object out of a model's text (handles ```json fences + prose)
+export function extractJson(text: string): any | null {
+  if (!text) return null;
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1] : text;
+  const start = candidate.indexOf("{");
+  const end = candidate.lastIndexOf("}");
+  if (start === -1 || end === -1 || end < start) return null;
+  const slice = candidate.slice(start, end + 1);
+  try {
+    return JSON.parse(slice);
+  } catch {
+    // try a forgiving cleanup (trailing commas)
+    try {
+      return JSON.parse(slice.replace(/,(\s*[}\]])/g, "$1"));
+    } catch {
+      return null;
+    }
+  }
+}
