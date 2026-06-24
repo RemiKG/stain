@@ -128,3 +128,145 @@ export default function Workspace() {
     }
   }, []);
 
+  const startTrace = useCallback(
+    (raw: string) => {
+      abortRef.current?.abort();
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+      // reset
+      setLandingErr(null);
+      setFailMsg(null);
+      setVisual(null);
+      setCounters({});
+      setStatusLine("");
+      setCaseFile(null);
+      setTrail([]);
+      setResult(null);
+      setTraceInput(null);
+      setCaseOpen(false);
+      setNarrating(false);
+      setBusy(true);
+      setPhase("tracing");
+      try {
+        window.history.replaceState(null, "", `?q=${encodeURIComponent(raw)}`);
+      } catch {}
+      streamTrace(
+        { input: raw, options: toEngineOptions(settings), model: settings.model },
+        onEvent,
+        ctrl.signal
+      ).catch((err) => {
+        if (ctrl.signal.aborted) return;
+        onEvent({ phase: "error", kind: "fail", message: String(err?.message || err) });
+      });
+    },
+    [onEvent, settings]
+  );
+  startRef.current = startTrace;
+
+  const goHome = useCallback(() => {
+    abortRef.current?.abort();
+    try {
+      window.history.replaceState(null, "", window.location.pathname);
+    } catch {}
+    setPhase("landing");
+    setBusy(false);
+    setVisual(null);
+    setCaseFile(null);
+    setResult(null);
+    setTrail([]);
+    setTraceInput(null);
+    setLandingErr(null);
+    setFailMsg(null);
+    setCaseOpen(false);
+    setSettingsOpen(false);
+    setMeshOpen(false);
+  }, []);
+
+  // topbar trace label
+  const presetName = traceInput ? PRESETS.find((p) => p.address.toLowerCase() === traceInput.address)?.name : undefined;
+  const traceLabel: TraceLabel | null = traceInput
+    ? {
+        k: busy ? "TRACING" : "TRACED",
+        name: presetName || traceInput.ens || (traceInput.kind === "tx" ? "transaction" : "wallet"),
+        short: traceInput.kind === "tx" && traceInput.txHash ? truncHash(traceInput.txHash) : truncAddr(traceInput.address),
+      }
+    : null;
+
+  // verify url for the verdict card
+  const terminal = trail.find((h) => h.isTerminal) || trail[trail.length - 1];
+  const verifyUrl = caseFile?.sink
+    ? terminal?.txHash
+      ? ETHERSCAN_TX(terminal.txHash)
+      : ETHERSCAN_ADDR(caseFile.sink.address)
+    : terminal?.txHash
+    ? ETHERSCAN_TX(terminal.txHash)
+    : undefined;
+
+  const showVerdictCard = caseFile && caseFile.kind !== "clean" && !failMsg;
+  const done = phase === "done";
+
+  return (
+    <div className="app-shell">
+      <div className="app-grain" />
+      <Topbar
+        traceLabel={traceLabel}
+        asiLive={health.asi}
+        busy={busy}
+        onHome={goHome}
+        onSettings={() => setSettingsOpen(true)}
+        onMesh={() => setMeshOpen(true)}
+      />
+
+      <div className="stage">
+        {phase === "landing" ? (
+          <Landing onTrace={startTrace} busy={busy} error={landingErr} />
+        ) : (
+          <div className="sheet">
+            <div className="sheet-grain" />
+            <div className="col-rule" />
+            <InkCanvas graph={visual} reveal />
+            <Counters c={counters} done={done} statusLine={statusLine} />
+
+            {failMsg ? (
+              <ResultNote kind="fail" message={failMsg} onAgain={goHome} />
+            ) : caseFile && caseFile.kind === "clean" ? (
+              <ResultNote kind="clean" caseFile={caseFile} onAgain={goHome} />
+            ) : showVerdictCard && caseFile ? (
+              <VerdictCard caseFile={caseFile} narrating={narrating} onExpand={() => setCaseOpen(true)} verifyUrl={verifyUrl} />
+            ) : null}
+
+            {done && showVerdictCard && (
+              <div className="disclaimer">
+                the live engine computes this path on real input · OFAC label from the live SDN feed · every hop links to
+                Etherscan
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {caseOpen && caseFile && traceInput && (
+        <CaseFileDrawer
+          caseFile={caseFile}
+          trail={trail}
+          input={traceInput}
+          narrating={narrating}
+          onClose={() => setCaseOpen(false)}
+        />
+      )}
+      {settingsOpen && (
+        <SettingsDrawer
+          s={settings}
+          set={patchSettings}
+          asiLive={health.asi}
+          asiModel={health.asiModel}
+          dataSource={health.dataSource}
+          ofac={ofac}
+          result={result}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+      {meshOpen && <AgentMesh plan={plan} result={result} onClose={() => setMeshOpen(false)} />}
+    </div>
+  );
+}
