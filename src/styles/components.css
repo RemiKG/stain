@@ -1,0 +1,40 @@
+/* STAIN — shared UI vocabulary. Soft organic forms, ledger paper, ink.
+   No boxes-with-hard-borders aesthetic; rounded, tactile, editorial. */
+
+/* the app shell sits on the void (forensic light-table dark) */
+.app{ min-height:100vh; background:var(--void); color:var(--paper-on-void); position:relative; }
+.app-grain{ position:fixed; inset:0; filter:url(#grain); opacity:.5; pointer-events:none; z-index:40; }
+
+/* ---------- the ledger sheet (cream paper on the table) ---------- */
+.sheet{
+  position:relative; background:var(--paper); color:var(--ink);
+  border-radius:6px;
+  background-image:
+    repeating-linear-gradient(0deg, transparent 0 30px, rgba(120,108,86,.10) 30px 31px),
+    repeating-linear-gradient(90deg, transparent 0 132px, rgba(120,108,86,.055) 132px 133px);
+  box-shadow: 0 40px 80px -30px rgba(0,0,0,.55), 0 2px 0 rgba(255,255,255,.25) inset, 0 0 0 1px rgba(20,18,12,.04);
+}
+.sheet::before{ /* deckle / warm edge vignette */
+  content:""; position:absolute; inset:0; border-radius:6px; pointer-events:none;
+  box-shadow: inset 0 0 90px -30px rgba(120,96,60,.20);
+}
+.sheet-grain{ position:absolute; inset:0; filter:url(#grain); pointer-events:none; border-radius:6px; }
+.col-rule{ /* the ledger's bold left margin rule */
+  position:absolute; left:64px; top:0; bottom:0; width:1px; background:rgba(170,60,40,.18);
+}
+
+/* ---------- type helpers ---------- */
+.eyebrow{ font-family:var(--mono); font-size:12px; letter-spacing:.18em; text-transform:uppercase; color:var(--ink-50); }
+.eyebrow.on-d{ color:#8a8270; }
+.serif-h{ font-family:var(--display); font-variation-settings:'opsz' 40,'SOFT' 60; font-weight:600; line-height:1.04; letter-spacing:-.01em; }
+.lead{ font-family:var(--display); font-variation-settings:'opsz' 24,'SOFT' 50; font-weight:400; color:var(--ink-70); line-height:1.4; }
+.data{ font-family:var(--mono); font-feature-settings:'tnum' 1; }
+.addr{ font-family:var(--mono); letter-spacing:-.02em; }
+
+/* ---------- buttons ---------- */
+.btn{ font-family:var(--ui); font-weight:600; font-size:16px; border:none; cursor:pointer;
+  padding:15px 26px; border-radius:999px; display:inline-flex; align-items:center; gap:10px; transition:.15s; }
+.btn:disabled{ opacity:.55; cursor:default; }
+.btn-ink{ background:var(--ink); color:var(--paper); }
+.btn-ink:hover:not(:disabled){ background:#000; }
+.btn-ghost{ background:transparent; color:var(--ink); box-shadow: inset 0 0 0 1.5px rgba(33,30,23,.22); }
