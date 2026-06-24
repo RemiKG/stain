@@ -58,3 +58,54 @@ function streamTrace(input: string, options: Partial<TraceOptions>, model: strin
         if (closed) return;
         try {
           controller.enqueue(enc.encode(`: ping\n\n`));
+        } catch {
+          closed = true;
+        }
+      }, 15_000);
+
+      try {
+        if (!input || !input.trim()) {
+          send({ phase: "error", kind: "invalid", message: "Paste a 0x… address, a transaction hash, or an ENS name." });
+        } else {
+          await runTrace(input, options, {
+            emit: (e) => send(e),
+            plan: (inp) => coordinationPlan(inp, model),
+            narrate: (ctx) => writeCaseFile(ctx, model),
+          });
+        }
+      } catch (e: any) {
+        send({ phase: "error", kind: "fail", message: (e?.message || "Trace failed").toString().slice(0, 240) });
+      } finally {
+        clearInterval(hb);
+        closed = true;
+        try {
+          controller.close();
+        } catch {
+          /* already closed */
+        }
+      }
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    },
+  });
+}
+
+export async function POST(req: Request): Promise<Response> {
+  const body = await req.json().catch(() => ({}));
+  return streamTrace(String(body?.input || ""), sanitizeOptions(body?.options), sanitizeModel(body?.model));
+}
+
+export async function GET(req: Request): Promise<Response> {
+  const url = new URL(req.url);
+  const input = url.searchParams.get("q") || url.searchParams.get("input") || "";
+  const opts: any = {};
+  if (url.searchParams.has("depth")) opts.depth = url.searchParams.get("depth");
+  return streamTrace(input, sanitizeOptions(opts), sanitizeModel(url.searchParams.get("model")));
+}
