@@ -38,3 +38,50 @@
 .btn-ink{ background:var(--ink); color:var(--paper); }
 .btn-ink:hover:not(:disabled){ background:#000; }
 .btn-ghost{ background:transparent; color:var(--ink); box-shadow: inset 0 0 0 1.5px rgba(33,30,23,.22); }
+.btn-ghost:hover{ box-shadow: inset 0 0 0 1.5px rgba(33,30,23,.45); }
+.btn-cream{ background:var(--paper); color:var(--ink); }
+
+/* famous-stain chips (the demo on-ramp — clearly secondary) */
+.chip{ font-family:var(--ui); font-weight:500; font-size:13.5px; color:var(--ink-70);
+  padding:9px 15px 9px 12px; border-radius:999px; background:rgba(120,108,86,.09);
+  box-shadow: inset 0 0 0 1px rgba(33,30,23,.10); display:inline-flex; align-items:center; gap:9px;
+  cursor:pointer; transition:.15s; border:none; }
+.chip:hover{ background:rgba(120,108,86,.16); }
+.chip .dotmark{ width:13px; height:18px; display:inline-block; color:var(--ink); }
+.chip b{ font-weight:600; color:var(--ink); }
+
+/* the paste field */
+.field{ display:flex; align-items:center; gap:14px; background:var(--paper-hi); border-radius:16px;
+  padding:6px 6px 6px 22px; box-shadow: inset 0 0 0 1.5px rgba(33,30,23,.16), inset 0 2px 8px rgba(120,96,60,.07); }
+.field input{ flex:1; border:none; background:transparent; outline:none; font-family:var(--mono); font-size:16px; color:var(--ink); letter-spacing:-.01em; min-width:0; }
+.field input::placeholder{ color:var(--ink-30); }
+
+/* data pills + live counters */
+.pill{ font-family:var(--mono); font-size:12.5px; color:var(--ink-70); background:rgba(120,108,86,.10);
+  padding:5px 11px; border-radius:999px; display:inline-flex; gap:7px; align-items:center; }
+.counter{ display:flex; flex-direction:column; gap:3px; }
+.counter .n{ font-family:var(--mono); font-weight:600; font-size:26px; color:var(--ink); letter-spacing:-.02em; line-height:1; }
+.counter .k{ font-family:var(--mono); font-size:10.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--ink-50); }
+.counter .n.taintnum{ color:var(--taint-mid); }
+
+/* the verdict line (the coined monospace stat) */
+.verdictline{ font-family:var(--mono); font-weight:600; letter-spacing:-.01em; }
+.verdictline .t{ color:var(--taint-crim); }
+.verdictline .h{ color:var(--hazard-deep); }
+
+/* confidence bar */
+.conf{ height:6px; border-radius:99px; background:rgba(33,30,23,.12); overflow:hidden; }
+.conf > i{ display:block; height:100%; background:var(--ink-70); border-radius:99px; transition:width .6s ease; }
+
+/* a hop row in the trail */
+.hop{ display:grid; grid-template-columns:26px 1fr auto; gap:14px; align-items:center;
+  padding:13px 0; border-bottom:1px solid rgba(120,108,86,.18); }
+.hop .ix{ font-family:var(--mono); font-size:12px; color:var(--ink-30); }
+.hop .ev-link{ font-family:var(--mono); font-size:12px; color:var(--taint-mid); display:inline-flex; gap:5px; align-items:center; }
+.hop .pct{ font-family:var(--mono); font-weight:600; color:var(--taint-crim); }
+
+/* hazard tag for sanctioned sink */
+.sdn{ font-family:var(--mono); font-weight:600; font-size:12px; color:#3a4708;
+  background:var(--hazard); padding:3px 9px; border-radius:6px; letter-spacing:.02em; box-shadow:0 0 0 3px var(--hazard-glow); }
+.mixer{ font-family:var(--mono); font-weight:500; font-size:12px; color:var(--ink-70);
+  background:rgba(120,108,86,.14); padding:3px 9px; border-radius:6px; }
