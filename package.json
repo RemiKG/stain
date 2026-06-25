@@ -1,17 +1,19 @@
 {
   "name": "stain",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
-  "description": "Stain — agentic on-chain forensics engine.",
+  "description": "Stain — a live, agentic on-chain forensics engine. Paste any wallet, tx hash or ENS name; watch dirty money bloom across the public ledger and come to rest on a U.S. Treasury–sanctioned address. Every hop is a real Etherscan link you verify yourself.",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start"
+    "start": "next start",
+    "lint": "next lint"
   },
   "dependencies": {
     "next": "^16.2.9",
     "react": "^19.2.7",
-    "react-dom": "^19.2.7"
+    "react-dom": "^19.2.7",
+    "viem": "^2.53.1"
   },
   "devDependencies": {
     "@types/node": "^26.0.1",
