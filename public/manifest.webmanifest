@@ -1,0 +1,18 @@
+{
+  "name": "Stain — on-chain forensics",
+  "short_name": "Stain",
+  "description": "Paste any wallet, transaction or ENS name. Watch dirty money bloom across the public ledger and come to rest on a U.S. Treasury–sanctioned address — every hop a real Etherscan link you verify yourself.",
+  "start_url": "/",
+  "scope": "/",
+  "id": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#14130F",
+  "theme_color": "#14130F",
+  "categories": ["finance", "security", "utilities"],
+  "icons": [
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/favicon.png", "sizes": "256x256", "type": "image/png" }
+  ]
+}
