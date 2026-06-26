@@ -35,6 +35,7 @@ export class ValueGraph {
   seed = "";
   txHashes = new Set<string>(); // distinct tx hashes seen (for "tx ingested")
   ingested = 0; // raw transfer count ingested (incl. tokens)
+  private seenEth = new Set<string>(); // distinct ETH transfers already booked to an edge
 
   ensureNode(addr: string): VNode {
     let n = this.nodes.get(addr);
@@ -62,6 +63,12 @@ export class ValueGraph {
     if (!t.from || !t.to) return;
     if (t.from === t.to) return;
     if (t.value <= 0n) return;
+    // The same on-chain transfer surfaces in BOTH endpoints' fetches during BFS
+    // (once as the sender's outflow, once as the recipient's inflow). Book each
+    // distinct transfer to its edge exactly once so values aren't double-counted.
+    const id = `${t.hash}|${t.from}|${t.to}|${t.value}`;
+    if (this.seenEth.has(id)) return;
+    this.seenEth.add(id);
     const a = this.ensureNode(t.from);
     const b = this.ensureNode(t.to);
     a.totalOut += t.value;

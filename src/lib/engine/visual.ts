@@ -185,7 +185,9 @@ export function buildVisual(
     let sub = "";
     if (ctx.kind === "sanctioned") {
       kind = "sink";
-      sub = prov ? `OFAC SDN · ${prov.name} · added ${prov.sdnAddedDate}` : "OFAC SDN · live feed";
+      sub = prov
+        ? `OFAC SDN · ${prov.name}${prov.sdnAddedDate ? ` · added ${prov.sdnAddedDate}` : prov.note ? ` · ${prov.note}` : ""}`
+        : "OFAC SDN · live feed";
     } else if (ctx.kind === "mixer") {
       kind = "mixer";
       sub = "mixer · " + (sinkLab?.note || "downstream unverifiable");
@@ -212,7 +214,7 @@ export function buildVisual(
     const prov = SDN_PROVENANCE[g.seed.toLowerCase()];
     sn.sub = seedIsSanctioned
       ? prov
-        ? `OFAC SDN · ${prov.name} · added ${prov.sdnAddedDate}`
+        ? `OFAC SDN · ${prov.name}${prov.sdnAddedDate ? ` · added ${prov.sdnAddedDate}` : prov.note ? ` · ${prov.note}` : ""}`
         : "OFAC SDN · live feed"
       : "mixer · downstream unverifiable";
   }
